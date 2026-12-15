@@ -88,7 +88,7 @@ footer{text-align:center;padding:18px;color:#8294a8;font-size:10px}
 <main>
   <div class="section-head">
     <h2>Ringkasan Kondisi</h2>
-    <div class="pill"><span class="dot" style="background:#d94b55"></span><span id="connectionStatus">DISCONNECTED</span></div>
+    <div class="pill"><span class="dot" id="connectionDot" style="background:#d94b55"></span><span id="connectionStatus">MENGHUBUNGKAN...</span></div>
   </div>
   <section class="grid">
     <div class="card">
@@ -109,13 +109,13 @@ footer{text-align:center;padding:18px;color:#8294a8;font-size:10px}
     <div class="card">
       <div class="metric-top"><span>Pembaruan Terakhir</span><div class="metric-icon">◷</div></div>
       <div class="metric-value" style="font-size:21px" id="lastUpdate">--:--:--</div>
-      <div class="metric-note">Waktu pembacaan simulasi</div>
+      <div class="metric-note">Waktu data MQTT terakhir diterima</div>
     </div>
   </section>
 
   <section class="content-grid">
     <div class="card">
-      <div class="panel-title"><h3>Grafik Tren TDS</h3><span>Riwayat simulasi</span></div>
+      <div class="panel-title"><h3>Grafik Tren TDS</h3><span>Riwayat data MQTT</span></div>
       <div class="chart-wrap">
         <svg viewBox="0 0 620 250" role="img" aria-label="Grafik tren TDS simulasi">
           <defs><linearGradient id="areaFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#4ca2e8" stop-opacity=".25"/><stop offset="100%" stop-color="#4ca2e8" stop-opacity="0"/></linearGradient></defs>
@@ -131,7 +131,7 @@ footer{text-align:center;padding:18px;color:#8294a8;font-size:10px}
         <div class="info-row"><span>Sumber air make-up</span><strong>PDAM</strong></div>
         <div class="info-row"><span>Parameter aktif</span><strong>Suhu &amp; TDS</strong></div>
         <div class="info-row"><span>Metode pemantauan</span><strong>Tren berkala</strong></div>
-        <div class="info-row"><span>Komunikasi</span><strong>Demo lokal</strong></div>
+        <div class="info-row"><span>Broker MQTT</span><strong>EMQX WebSocket</strong></div>
       </div>
       <div class="notice"><b>Catatan:</b> TDS bukan pengukur langsung sisa chemical Uzziel 073/074. Jika nilai berubah, lakukan pemeriksaan sampel dan evaluasi treatment sesuai prosedur.</div>
     </div>
@@ -143,7 +143,7 @@ footer{text-align:center;padding:18px;color:#8294a8;font-size:10px}
       <div class="info-row"><span>Rentang suhu</span><strong id="tempRange">—</strong></div>
       <div class="info-row"><span>Rentang TDS</span><strong id="tdsRange">—</strong></div>
     </div>
-    
+    <div class="small" style="margin-top:10px">Batas dapat diubah melalui menu Pengaturan Batas dengan kata sandi.</div>
   </section>
 
   <div id="settingsModal" style="display:none;position:fixed;inset:0;background:rgba(5,24,48,.62);z-index:1000;align-items:center;justify-content:center;padding:18px">
@@ -174,126 +174,39 @@ footer{text-align:center;padding:18px;color:#8294a8;font-size:10px}
   </div>
 
   <div class="bottom">
-    <div class="small">Dashboard contoh untuk pengembangan prototipe ESP32.<br>Data pada halaman ini belum berasal dari sensor aktual.</div>
+    <div class="small">Data suhu dan TDS ditampilkan dari topic MQTT saat pesan diterima.<br>Disarankan buka melalui GitHub Pages atau Live Server.</div>
     <div style="display:flex;gap:9px;flex-wrap:wrap">
-      <button class="secondary" onclick="resetDemo()">Reset Data</button>
       <button class="secondary" onclick="openSettings()">⚙ Pengaturan Batas</button>
-      <button onclick="simulate()">Simulasikan Pembacaan</button>
+      <button onclick="reconnectMQTT()">Hubungkan Ulang MQTT</button>
     </div>
   </div>
 </main>
 <footer>FTI · COOLING TOWER MONITORING DASHBOARD</footer>
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
 <script>
+const MQTT_URL='wss://broker.emqx.io:8084/mqtt';
+const DATA_TOPIC='fti/coolingtower/data';
+const CONFIG_TOPIC='fti/coolingtower/config';
 const values=[350,365,390,425,440,430];
 const labels=['08:00','10:00','12:00','14:00','16:00','18:00'];
-function drawChart(){
-  const w=560,h=185,left=42,top=14,bottom=210,min=300,max=500;
-  const x=i=>left+i*(w-left-12)/(values.length-1);
-  const y=v=>bottom-(v-min)/(max-min)*(bottom-top);
-  let grid='',lab='';
-  [300,350,400,450,500].forEach(v=>{
-    grid+=`<line class="gridline" x1="${left}" y1="${y(v)}" x2="${w}" y2="${y(v)}"/>`;
-    lab+=`<text class="axis" x="4" y="${y(v)+4}">${v}</text>`;
-  });
-  labels.forEach((t,i)=>lab+=`<text class="axis" text-anchor="middle" x="${x(i)}" y="235">${t}</text>`);
-  const pts=values.map((v,i)=>`${x(i)},${y(v)}`).join(' ');
-  document.getElementById('grid').innerHTML=grid;
-  document.getElementById('labels').innerHTML=lab;
-  document.getElementById('line').setAttribute('d','M '+pts.replaceAll(' ',' L '));
-  document.getElementById('area').setAttribute('d',`M ${x(0)} ${bottom} L ${pts.replaceAll(' ',' L ')} L ${x(values.length-1)} ${bottom} Z`);
-  document.getElementById('points').innerHTML=values.map((v,i)=>`<circle class="chart-dot" cx="${x(i)}" cy="${y(v)}" r="4"><title>${labels[i]}: ${v} ppm</title></circle>`).join('');
-}
-function updateClock(){
-  const now=new Date();
-  document.getElementById('clock').textContent=now.toLocaleDateString('id-ID',{weekday:'long',day:'2-digit',month:'long',year:'numeric'})+' · '+now.toLocaleTimeString('id-ID');
-}
 const defaultThresholds={minTemp:25,maxTemp:35,minTds:300,maxTds:450};
-let thresholds=loadThresholds();
-
-function loadThresholds(){
-  try{
-    const saved=JSON.parse(localStorage.getItem('coolingTowerThresholds'));
-    return saved?{...defaultThresholds,...saved}:{...defaultThresholds};
-  }catch(e){return {...defaultThresholds};}
-}
-function renderThresholds(){
-  document.getElementById('tempRange').textContent=`${thresholds.minTemp} – ${thresholds.maxTemp} °C`;
-  document.getElementById('tdsRange').textContent=`${thresholds.minTds} – ${thresholds.maxTds} ppm`;
-}
-function updateStatus(){
-  const temp=Number(document.getElementById('temp').textContent);
-  const tds=Number(document.getElementById('tds').textContent);
-  const s=document.getElementById('status'),n=document.getElementById('statusNote');
-  const tempOut=temp<thresholds.minTemp || temp>thresholds.maxTemp;
-  const tdsOut=tds<thresholds.minTds || tds>thresholds.maxTds;
-  if(tempOut || tdsOut){
-    s.textContent='Peringatan';s.style.color='var(--red)';
-    const reasons=[];
-    if(tempOut) reasons.push(`suhu ${temp} °C di luar batas`);
-    if(tdsOut) reasons.push(`TDS ${tds} ppm di luar batas`);
-    n.textContent=reasons.join(' dan ')+'. Periksa sampel dan kondisi sistem sesuai prosedur.';
-  }else{
-    s.textContent='Stabil';s.style.color='var(--green)';
-    n.textContent='Suhu dan TDS berada dalam rentang batas yang telah diatur.';
-  }
-}
-function openSettings(){
-  document.getElementById('settingsModal').style.display='flex';
-  document.getElementById('passwordArea').style.display='block';
-  document.getElementById('thresholdForm').style.display='none';
-  document.getElementById('settingsPassword').value='';
-  document.getElementById('passwordError').style.display='none';
-  document.getElementById('thresholdError').style.display='none';
-}
+let thresholds=loadThresholds(), mqttClient=null;
+function loadThresholds(){try{const v=JSON.parse(localStorage.getItem('coolingTowerThresholds'));return v?{...defaultThresholds,...v}:{...defaultThresholds};}catch(e){return {...defaultThresholds};}}
+function setConnectionStatus(t,c){document.getElementById('connectionStatus').textContent=t;document.getElementById('connectionDot').style.background=c;}
+function drawChart(){const w=560,left=42,top=14,bottom=210,lo=Math.min(0,Math.floor((Math.min(...values)-30)/50)*50),hi=Math.max(500,Math.ceil((Math.max(...values)+30)/50)*50);const x=i=>left+i*(w-left-12)/Math.max(1,values.length-1),y=v=>bottom-(v-lo)/(hi-lo)*(bottom-top);let g='',lab='';for(let v=Math.ceil(lo/50)*50;v<=hi;v+=50){g+=`<line class="gridline" x1="${left}" y1="${y(v)}" x2="${w}" y2="${y(v)}"/>`;lab+=`<text class="axis" x="4" y="${y(v)+4}">${v}</text>`;}labels.forEach((t,i)=>lab+=`<text class="axis" text-anchor="middle" x="${x(i)}" y="235">${t}</text>`);const pts=values.map((v,i)=>`${x(i)},${y(v)}`).join(' ');document.getElementById('grid').innerHTML=g;document.getElementById('labels').innerHTML=lab;document.getElementById('line').setAttribute('d','M '+pts.replaceAll(' ',' L '));document.getElementById('area').setAttribute('d',`M ${x(0)} ${bottom} L ${pts.replaceAll(' ',' L ')} L ${x(values.length-1)} ${bottom} Z`);document.getElementById('points').innerHTML=values.map((v,i)=>`<circle class="chart-dot" cx="${x(i)}" cy="${y(v)}" r="4"><title>${labels[i]}: ${v} ppm</title></circle>`).join('');}
+function updateClock(){const n=new Date();document.getElementById('clock').textContent=n.toLocaleDateString('id-ID',{weekday:'long',day:'2-digit',month:'long',year:'numeric'})+' · '+n.toLocaleTimeString('id-ID');}
+function renderThresholds(){document.getElementById('tempRange').textContent=`${thresholds.minTemp} – ${thresholds.maxTemp} °C`;document.getElementById('tdsRange').textContent=`${thresholds.minTds} – ${thresholds.maxTds} ppm`;}
+function updateStatus(){const t=Number(document.getElementById('temp').textContent),d=Number(document.getElementById('tds').textContent),s=document.getElementById('status'),n=document.getElementById('statusNote'),a=t<thresholds.minTemp||t>thresholds.maxTemp,b=d<thresholds.minTds||d>thresholds.maxTds;if(a||b){s.textContent='Peringatan';s.style.color='var(--red)';const r=[];if(a)r.push(`suhu ${t} °C di luar batas`);if(b)r.push(`TDS ${d} ppm di luar batas`);n.textContent=r.join(' dan ')+'. Periksa sampel dan kondisi sistem sesuai prosedur.';}else{s.textContent='Stabil';s.style.color='var(--green)';n.textContent='Suhu dan TDS berada dalam rentang batas yang telah diatur.';}}
+function stamp(){document.getElementById('lastUpdate').textContent=new Date().toLocaleTimeString('id-ID');}
+function publishThresholds(){if(!mqttClient||!mqttClient.connected)return;const p={minTemp:+thresholds.minTemp,maxTemp:+thresholds.maxTemp,minTds:+thresholds.minTds,maxTds:+thresholds.maxTds};mqttClient.publish(CONFIG_TOPIC,JSON.stringify(p),{qos:1,retain:true},e=>{if(e)console.error(e);else console.log('Batas dikirim:',p);});}
+function onMQTTMessage(topic,msg){if(topic!==DATA_TOPIC)return;try{const d=JSON.parse(msg.toString()),t=Number(d.temperature!==undefined?d.temperature:d.temp),v=Number(d.tds);if(!Number.isFinite(t)||!Number.isFinite(v)){console.warn('Payload wajib berisi temperature (atau temp) dan tds:',d);return;}document.getElementById('temp').textContent=t.toFixed(1);document.getElementById('tds').textContent=Math.round(v);values.push(v);labels.push(new Date().toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));if(values.length>12){values.shift();labels.shift();}updateStatus();stamp();drawChart();}catch(e){console.error('Payload MQTT tidak valid:',e);}}
+function connectMQTT(){if(typeof mqtt==='undefined'){setConnectionStatus('LIBRARY MQTT GAGAL','#d94b55');console.error('MQTT.js gagal dimuat; periksa internet/CDN.');return;}if(mqttClient){try{mqttClient.end(true);}catch(e){}}setConnectionStatus('MENGHUBUNGKAN...','#d58a16');mqttClient=mqtt.connect(MQTT_URL,{clientId:'FTI_CoolingTower_Web_'+Math.random().toString(16).slice(2,10),clean:true,connectTimeout:10000,reconnectPeriod:3000,keepalive:30});mqttClient.on('connect',()=>{setConnectionStatus('CONNECTED','#159768');mqttClient.subscribe(DATA_TOPIC,{qos:0},e=>{if(e)console.error('Subscribe gagal:',e);else console.log('Subscribe:',DATA_TOPIC);});publishThresholds();});mqttClient.on('reconnect',()=>setConnectionStatus('MENYAMBUNG ULANG...','#d58a16'));mqttClient.on('offline',()=>setConnectionStatus('OFFLINE','#d94b55'));mqttClient.on('close',()=>setConnectionStatus('DISCONNECTED','#d94b55'));mqttClient.on('error',e=>{console.error('MQTT error:',e);setConnectionStatus('KONEKSI ERROR','#d94b55');});mqttClient.on('message',onMQTTMessage);}
+function reconnectMQTT(){connectMQTT();}
+function openSettings(){document.getElementById('settingsModal').style.display='flex';document.getElementById('passwordArea').style.display='block';document.getElementById('thresholdForm').style.display='none';document.getElementById('settingsPassword').value='';document.getElementById('passwordError').style.display='none';document.getElementById('thresholdError').style.display='none';}
 function closeSettings(){document.getElementById('settingsModal').style.display='none';}
-function checkSettingsPassword(){
-  if(document.getElementById('settingsPassword').value!=='1234'){
-    document.getElementById('passwordError').style.display='block';return;
-  }
-  document.getElementById('passwordArea').style.display='none';
-  document.getElementById('thresholdForm').style.display='block';
-  document.getElementById('minTemp').value=thresholds.minTemp;
-  document.getElementById('maxTemp').value=thresholds.maxTemp;
-  document.getElementById('minTds').value=thresholds.minTds;
-  document.getElementById('maxTds').value=thresholds.maxTds;
-}
-function saveThresholds(){
-  const ids=['minTemp','maxTemp','minTds','maxTds'];
-  const vals=ids.map(id=>document.getElementById(id).value);
-  const next={
-    minTemp:Number(vals[0]),maxTemp:Number(vals[1]),
-    minTds:Number(vals[2]),maxTds:Number(vals[3])
-  };
-  const valid=vals.every(v=>v.trim()!=='') && Object.values(next).every(Number.isFinite) &&
-    next.minTemp<next.maxTemp && next.minTds<next.maxTds;
-  if(!valid){document.getElementById('thresholdError').style.display='block';return;}
-  thresholds=next;
-  localStorage.setItem('coolingTowerThresholds',JSON.stringify(thresholds));
-  renderThresholds();updateStatus();closeSettings();
-}
-
-function stamp(){
-  const t=new Date().toLocaleTimeString('id-ID');
-  document.getElementById('lastUpdate').textContent=t;
-}
-function simulate(){
-  const last=values[values.length-1];
-  const next=Math.max(320,Math.min(490,last+Math.round((Math.random()-.35)*24)));
-  values.push(next);labels.push(new Date().toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'}));
-  if(values.length>6){values.shift();labels.shift();}
-  document.getElementById('tds').textContent=next;
-  document.getElementById('temp').textContent=(29+Math.random()*2).toFixed(1);
-  updateStatus();stamp();drawChart();
-}
-function resetDemo(){
-  values.splice(0,values.length,350,365,390,425,440,430);
-  labels.splice(0,labels.length,'08:00','10:00','12:00','14:00','16:00','18:00');
-  document.getElementById('tds').textContent='390';
-  document.getElementById('temp').textContent='29.4';
-  updateStatus();stamp();drawChart();
-}
-drawChart();updateClock();stamp();renderThresholds();updateStatus();
-setInterval(updateClock,1000);
+function checkSettingsPassword(){if(document.getElementById('settingsPassword').value!=='1234'){document.getElementById('passwordError').style.display='block';return;}document.getElementById('passwordArea').style.display='none';document.getElementById('thresholdForm').style.display='block';['minTemp','maxTemp','minTds','maxTds'].forEach(k=>document.getElementById(k).value=thresholds[k]);}
+function saveThresholds(){const ids=['minTemp','maxTemp','minTds','maxTds'],v=ids.map(k=>document.getElementById(k).value),n={minTemp:+v[0],maxTemp:+v[1],minTds:+v[2],maxTds:+v[3]};if(v.some(x=>x.trim()==='')||Object.values(n).some(x=>!Number.isFinite(x))||n.minTemp>=n.maxTemp||n.minTds>=n.maxTds){document.getElementById('thresholdError').style.display='block';return;}thresholds=n;localStorage.setItem('coolingTowerThresholds',JSON.stringify(thresholds));renderThresholds();updateStatus();publishThresholds();closeSettings();}
+drawChart();updateClock();stamp();renderThresholds();updateStatus();setInterval(updateClock,1000);connectMQTT();
 </script>
 </body>
 </html>
