@@ -82,7 +82,7 @@ footer{text-align:center;padding:18px;color:#8294a8;font-size:10px}
   </div>
   <div class="hero">
     <h1>Monitoring Cooling Tower</h1>
-    <p>Pemantauan suhu dan kualitas air cooling tower </p>
+    <p>Pemantauan suhu dan kualitas air cooling tower secara terpusat</p>
   </div>
 </header>
 <main>
@@ -130,16 +130,54 @@ footer{text-align:center;padding:18px;color:#8294a8;font-size:10px}
         <div class="info-row"><span>Media yang dipantau</span><strong>Air cooling tower</strong></div>
         <div class="info-row"><span>Sumber air make-up</span><strong>PDAM</strong></div>
         <div class="info-row"><span>Parameter aktif</span><strong>Suhu &amp; TDS</strong></div>
-        <div class="info-row"><span>Metode pemantauan</span><strong>berkala</strong></div>
-        
+        <div class="info-row"><span>Metode pemantauan</span><strong>Tren berkala</strong></div>
+        <div class="info-row"><span>Komunikasi</span><strong>Demo lokal</strong></div>
       </div>
-      <div class="notice"><b>Catatan:</b>  Jika nilai berubah, lakukan pemeriksaan sampel dan evaluasi treatment sesuai prosedur.</div>
+      <div class="notice"><b>Catatan:</b> TDS bukan pengukur langsung sisa chemical Uzziel 073/074. Jika nilai berubah, lakukan pemeriksaan sampel dan evaluasi treatment sesuai prosedur.</div>
     </div>
   </section>
+
+  <section class="card" style="margin-top:17px">
+    <div class="panel-title"><h3>Batas Operasional</h3><span>Pengaturan pengguna</span></div>
+    <div class="info-list" style="margin-top:8px">
+      <div class="info-row"><span>Rentang suhu</span><strong id="tempRange">—</strong></div>
+      <div class="info-row"><span>Rentang TDS</span><strong id="tdsRange">—</strong></div>
+    </div>
+    
+  </section>
+
+  <div id="settingsModal" style="display:none;position:fixed;inset:0;background:rgba(5,24,48,.62);z-index:1000;align-items:center;justify-content:center;padding:18px">
+    <div class="card" style="width:min(440px,100%);max-height:90vh;overflow:auto">
+      <div class="panel-title"><h3>Pengaturan Batas Operasional</h3><button class="secondary" style="padding:6px 10px" onclick="closeSettings()">✕</button></div>
+      <div id="passwordArea">
+        <p class="small">Masukkan kata sandi untuk membuka pengaturan.</p>
+        <label for="settingsPassword" style="display:block;font-size:12px;margin:12px 0 6px">Kata sandi</label>
+        <input id="settingsPassword" type="password" inputmode="numeric" maxlength="4" placeholder="Masukkan 4 digit" style="width:100%;padding:12px;border:1px solid #cfe1f3;border-radius:9px;font-size:15px">
+        <p id="passwordError" style="display:none;color:var(--red);font-size:12px">Kata sandi salah.</p>
+        <button style="width:100%;margin-top:12px" onclick="checkSettingsPassword()">Buka Pengaturan</button>
+      </div>
+      <div id="thresholdForm" style="display:none">
+        <p class="small">Atur batas minimum dan maksimum. Status akan berubah jika suhu atau TDS berada di luar rentang.</p>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px">
+          <div><label for="minTemp" style="display:block;font-size:12px;margin-bottom:6px">Suhu minimum (°C)</label><input id="minTemp" type="number" step="0.1" style="width:100%;padding:11px;border:1px solid #cfe1f3;border-radius:9px"></div>
+          <div><label for="maxTemp" style="display:block;font-size:12px;margin-bottom:6px">Suhu maksimum (°C)</label><input id="maxTemp" type="number" step="0.1" style="width:100%;padding:11px;border:1px solid #cfe1f3;border-radius:9px"></div>
+          <div><label for="minTds" style="display:block;font-size:12px;margin-bottom:6px">TDS minimum (ppm)</label><input id="minTds" type="number" step="1" style="width:100%;padding:11px;border:1px solid #cfe1f3;border-radius:9px"></div>
+          <div><label for="maxTds" style="display:block;font-size:12px;margin-bottom:6px">TDS maksimum (ppm)</label><input id="maxTds" type="number" step="1" style="width:100%;padding:11px;border:1px solid #cfe1f3;border-radius:9px"></div>
+        </div>
+        <p id="thresholdError" style="display:none;color:var(--red);font-size:12px;margin:10px 0 0">Periksa kembali nilai batas. Minimum harus lebih kecil dari maksimum.</p>
+        <div style="display:flex;gap:9px;margin-top:15px;flex-wrap:wrap">
+          <button onclick="saveThresholds()">Simpan Batas</button>
+          <button class="secondary" onclick="closeSettings()">Batal</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="bottom">
-    <div class="small">.<br>.</div>
+    <div class="small">Dashboard contoh untuk pengembangan prototipe ESP32.<br>Data pada halaman ini belum berasal dari sensor aktual.</div>
     <div style="display:flex;gap:9px;flex-wrap:wrap">
       <button class="secondary" onclick="resetDemo()">Reset Data</button>
+      <button class="secondary" onclick="openSettings()">⚙ Pengaturan Batas</button>
       <button onclick="simulate()">Simulasikan Pembacaan</button>
     </div>
   </div>
@@ -169,12 +207,71 @@ function updateClock(){
   const now=new Date();
   document.getElementById('clock').textContent=now.toLocaleDateString('id-ID',{weekday:'long',day:'2-digit',month:'long',year:'numeric'})+' · '+now.toLocaleTimeString('id-ID');
 }
-function updateStatus(v){
-  const s=document.getElementById('status'),n=document.getElementById('statusNote');
-  if(v<400){s.textContent='Stabil (Simulasi)';s.style.color='var(--green)';n.textContent='Nilai contoh berada pada rentang simulasi awal.';}
-  else if(v<450){s.textContent='Perlu Dipantau';s.style.color='var(--amber)';n.textContent='Tren contoh meningkat. Periksa sampel air dan bandingkan dengan batas operasional.';}
-  else{s.textContent='Peringatan (Simulasi)';s.style.color='var(--red)';n.textContent='Nilai contoh tinggi. Jangan langsung dosing chemical; lakukan verifikasi sampel.';}
+const defaultThresholds={minTemp:25,maxTemp:35,minTds:300,maxTds:450};
+let thresholds=loadThresholds();
+
+function loadThresholds(){
+  try{
+    const saved=JSON.parse(localStorage.getItem('coolingTowerThresholds'));
+    return saved?{...defaultThresholds,...saved}:{...defaultThresholds};
+  }catch(e){return {...defaultThresholds};}
 }
+function renderThresholds(){
+  document.getElementById('tempRange').textContent=`${thresholds.minTemp} – ${thresholds.maxTemp} °C`;
+  document.getElementById('tdsRange').textContent=`${thresholds.minTds} – ${thresholds.maxTds} ppm`;
+}
+function updateStatus(){
+  const temp=Number(document.getElementById('temp').textContent);
+  const tds=Number(document.getElementById('tds').textContent);
+  const s=document.getElementById('status'),n=document.getElementById('statusNote');
+  const tempOut=temp<thresholds.minTemp || temp>thresholds.maxTemp;
+  const tdsOut=tds<thresholds.minTds || tds>thresholds.maxTds;
+  if(tempOut || tdsOut){
+    s.textContent='Peringatan';s.style.color='var(--red)';
+    const reasons=[];
+    if(tempOut) reasons.push(`suhu ${temp} °C di luar batas`);
+    if(tdsOut) reasons.push(`TDS ${tds} ppm di luar batas`);
+    n.textContent=reasons.join(' dan ')+'. Periksa sampel dan kondisi sistem sesuai prosedur.';
+  }else{
+    s.textContent='Stabil';s.style.color='var(--green)';
+    n.textContent='Suhu dan TDS berada dalam rentang batas yang telah diatur.';
+  }
+}
+function openSettings(){
+  document.getElementById('settingsModal').style.display='flex';
+  document.getElementById('passwordArea').style.display='block';
+  document.getElementById('thresholdForm').style.display='none';
+  document.getElementById('settingsPassword').value='';
+  document.getElementById('passwordError').style.display='none';
+  document.getElementById('thresholdError').style.display='none';
+}
+function closeSettings(){document.getElementById('settingsModal').style.display='none';}
+function checkSettingsPassword(){
+  if(document.getElementById('settingsPassword').value!=='1234'){
+    document.getElementById('passwordError').style.display='block';return;
+  }
+  document.getElementById('passwordArea').style.display='none';
+  document.getElementById('thresholdForm').style.display='block';
+  document.getElementById('minTemp').value=thresholds.minTemp;
+  document.getElementById('maxTemp').value=thresholds.maxTemp;
+  document.getElementById('minTds').value=thresholds.minTds;
+  document.getElementById('maxTds').value=thresholds.maxTds;
+}
+function saveThresholds(){
+  const ids=['minTemp','maxTemp','minTds','maxTds'];
+  const vals=ids.map(id=>document.getElementById(id).value);
+  const next={
+    minTemp:Number(vals[0]),maxTemp:Number(vals[1]),
+    minTds:Number(vals[2]),maxTds:Number(vals[3])
+  };
+  const valid=vals.every(v=>v.trim()!=='') && Object.values(next).every(Number.isFinite) &&
+    next.minTemp<next.maxTemp && next.minTds<next.maxTds;
+  if(!valid){document.getElementById('thresholdError').style.display='block';return;}
+  thresholds=next;
+  localStorage.setItem('coolingTowerThresholds',JSON.stringify(thresholds));
+  renderThresholds();updateStatus();closeSettings();
+}
+
 function stamp(){
   const t=new Date().toLocaleTimeString('id-ID');
   document.getElementById('lastUpdate').textContent=t;
@@ -186,16 +283,16 @@ function simulate(){
   if(values.length>6){values.shift();labels.shift();}
   document.getElementById('tds').textContent=next;
   document.getElementById('temp').textContent=(29+Math.random()*2).toFixed(1);
-  updateStatus(next);stamp();drawChart();
+  updateStatus();stamp();drawChart();
 }
 function resetDemo(){
   values.splice(0,values.length,350,365,390,425,440,430);
   labels.splice(0,labels.length,'08:00','10:00','12:00','14:00','16:00','18:00');
   document.getElementById('tds').textContent='390';
   document.getElementById('temp').textContent='29.4';
-  updateStatus(390);stamp();drawChart();
+  updateStatus();stamp();drawChart();
 }
-drawChart();updateClock();stamp();updateStatus(390);
+drawChart();updateClock();stamp();renderThresholds();updateStatus();
 setInterval(updateClock,1000);
 </script>
 </body>
