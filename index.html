@@ -90,6 +90,20 @@ footer{text-align:center;padding:18px;color:#8294a8;font-size:10px}
     <h2>Ringkasan Kondisi</h2>
     <div class="pill"><span class="dot" id="connectionDot" style="background:#d94b55"></span><span id="connectionStatus">MENGHUBUNGKAN...</span></div>
   </div>
+  <section class="card" style="margin-bottom:15px">
+    <div class="panel-title">
+      <h3>Koneksi Bluetooth BLE</h3>
+      <span id="bleStatus">DISCONNECTED</span>
+    </div>
+    <div class="bottom" style="margin-top:8px">
+      <div class="small">Hubungkan HP langsung ke ESP32 saat berada di dekat Cooling Tower.</div>
+      <div style="display:flex;gap:9px;flex-wrap:wrap">
+        <button id="bleConnectButton" onclick="connectBluetooth()">Connect Bluetooth</button>
+        <button id="bleDisconnectButton" class="secondary" onclick="disconnectBluetooth()" disabled>Disconnect</button>
+      </div>
+    </div>
+  </section>
+
   <section class="grid">
     <div class="card">
       <div class="metric-top"><span>Suhu Air</span><div class="metric-icon">🌡</div></div>
@@ -109,7 +123,7 @@ footer{text-align:center;padding:18px;color:#8294a8;font-size:10px}
     <div class="card">
       <div class="metric-top"><span>Pembaruan Terakhir</span><div class="metric-icon">◷</div></div>
       <div class="metric-value" style="font-size:21px" id="lastUpdate">--:--:--</div>
-      <div class="metric-note">Waktu data MQTT terakhir diterima</div>
+      <div class="metric-note" id="lastUpdateSource">Waktu data terakhir diterima</div>
     </div>
   </section>
 
@@ -187,6 +201,11 @@ footer{text-align:center;padding:18px;color:#8294a8;font-size:10px}
 const MQTT_URL='wss://broker.emqx.io:8084/mqtt';
 const DATA_TOPIC='fti/coolingtower/data';
 const CONFIG_TOPIC='fti/coolingtower/config';
+
+// BLE UUID harus sama dengan program ESP32.
+const BLE_SERVICE_UUID='12345678-1234-1234-1234-123456789abc';
+const BLE_CHARACTERISTIC_UUID='abcdefab-1234-1234-1234-abcdefabcdef';
+let bleDevice=null, bleServer=null, bleCharacteristic=null;
 const values=[350,365,390,425,440,430];
 const labels=['08:00','10:00','12:00','14:00','16:00','18:00'];
 const defaultThresholds={minTemp:25,maxTemp:35,minTds:300,maxTds:450};
@@ -199,8 +218,108 @@ function renderThresholds(){document.getElementById('tempRange').textContent=`${
 function updateStatus(){const t=Number(document.getElementById('temp').textContent),d=Number(document.getElementById('tds').textContent),s=document.getElementById('status'),n=document.getElementById('statusNote'),a=t<thresholds.minTemp||t>thresholds.maxTemp,b=d<thresholds.minTds||d>thresholds.maxTds;if(a||b){s.textContent='Peringatan';s.style.color='var(--red)';const r=[];if(a)r.push(`suhu ${t} °C di luar batas`);if(b)r.push(`TDS ${d} ppm di luar batas`);n.textContent=r.join(' dan ')+'. Periksa sampel dan kondisi sistem sesuai prosedur.';}else{s.textContent='Stabil';s.style.color='var(--green)';n.textContent='Suhu dan TDS berada dalam rentang batas yang telah diatur.';}}
 function stamp(){document.getElementById('lastUpdate').textContent=new Date().toLocaleTimeString('id-ID');}
 function publishThresholds(){if(!mqttClient||!mqttClient.connected)return;const p={minTemp:+thresholds.minTemp,maxTemp:+thresholds.maxTemp,minTds:+thresholds.minTds,maxTds:+thresholds.maxTds};mqttClient.publish(CONFIG_TOPIC,JSON.stringify(p),{qos:1,retain:true},e=>{if(e)console.error(e);else console.log('Batas dikirim:',p);});}
-function onMQTTMessage(topic,msg){if(topic!==DATA_TOPIC)return;try{const d=JSON.parse(msg.toString()),t=Number(d.temperature!==undefined?d.temperature:d.temp),v=Number(d.tds);if(!Number.isFinite(t)||!Number.isFinite(v)){console.warn('Payload wajib berisi temperature (atau temp) dan tds:',d);return;}document.getElementById('temp').textContent=t.toFixed(1);document.getElementById('tds').textContent=Math.round(v);values.push(v);labels.push(new Date().toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));if(values.length>12){values.shift();labels.shift();}updateStatus();stamp();drawChart();}catch(e){console.error('Payload MQTT tidak valid:',e);}}
+function applySensorData(d,source){
+  const rawTemp=d.temperature!==undefined?d.temperature:d.temp;
+  const t=(rawTemp===null||rawTemp===undefined||rawTemp==='')?null:Number(rawTemp);
+  const v=(d.tds===null||d.tds===undefined||d.tds==='')?null:Number(d.tds);
+
+  if(t!==null&&Number.isFinite(t)){
+    document.getElementById('temp').textContent=t.toFixed(1);
+  } else {
+    document.getElementById('temp').textContent='—';
+  }
+
+  if(v!==null&&Number.isFinite(v)){
+    document.getElementById('tds').textContent=Math.round(v);
+    values.push(v);
+    labels.push(new Date().toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
+    if(values.length>12){values.shift();labels.shift();}
+    drawChart();
+  } else {
+    document.getElementById('tds').textContent='—';
+  }
+
+  const statusText=d.status||'DATA DITERIMA';
+  const statusEl=document.getElementById('status');
+  statusEl.textContent=statusText;
+  statusEl.style.color=(statusText==='DANGER'||statusText==='SENSOR_ERROR')?'var(--red)':(statusText==='PERINGATAN'?'var(--amber)':'var(--green)');
+  document.getElementById('statusNote').textContent='Data diterima melalui '+source+'.';
+  stamp();
+  document.getElementById('lastUpdateSource').textContent='Sumber data: '+source;
+}
+function onMQTTMessage(topic,msg){
+  if(topic!==DATA_TOPIC)return;
+  try{
+    const d=JSON.parse(msg.toString());
+    if(d.tds===null||d.tds===undefined){
+      console.warn('Data TDS tidak valid:',d);
+      return;
+    }
+    applySensorData(d,'MQTT');
+  }catch(e){console.error('Payload MQTT tidak valid:',e);}
+}
 function connectMQTT(){if(typeof mqtt==='undefined'){setConnectionStatus('LIBRARY MQTT GAGAL','#d94b55');console.error('MQTT.js gagal dimuat; periksa internet/CDN.');return;}if(mqttClient){try{mqttClient.end(true);}catch(e){}}setConnectionStatus('MENGHUBUNGKAN...','#d58a16');mqttClient=mqtt.connect(MQTT_URL,{clientId:'FTI_CoolingTower_Web_'+Math.random().toString(16).slice(2,10),clean:true,connectTimeout:10000,reconnectPeriod:3000,keepalive:30});mqttClient.on('connect',()=>{setConnectionStatus('CONNECTED','#159768');mqttClient.subscribe(DATA_TOPIC,{qos:0},e=>{if(e)console.error('Subscribe gagal:',e);else console.log('Subscribe:',DATA_TOPIC);});publishThresholds();});mqttClient.on('reconnect',()=>setConnectionStatus('MENYAMBUNG ULANG...','#d58a16'));mqttClient.on('offline',()=>setConnectionStatus('OFFLINE','#d94b55'));mqttClient.on('close',()=>setConnectionStatus('DISCONNECTED','#d94b55'));mqttClient.on('error',e=>{console.error('MQTT error:',e);setConnectionStatus('KONEKSI ERROR','#d94b55');});mqttClient.on('message',onMQTTMessage);}
+async function connectBluetooth(){
+  if(!('bluetooth' in navigator)){
+    setBLEStatus('WEB BLUETOOTH TIDAK DIDUKUNG','#d94b55');
+    alert('Browser ini belum mendukung Web Bluetooth. Gunakan Chrome Android melalui HTTPS.');
+    return;
+  }
+  try{
+    setBLEStatus('MEMILIH PERANGKAT...','#d58a16');
+    bleDevice=await navigator.bluetooth.requestDevice({
+      filters:[{name:'CoolingTower-ESP32'}],
+      optionalServices:[BLE_SERVICE_UUID]
+    });
+    bleDevice.addEventListener('gattserverdisconnected',onBLEDisconnected);
+
+    setBLEStatus('MENGHUBUNGKAN...','#d58a16');
+    bleServer=await bleDevice.gatt.connect();
+    const service=await bleServer.getPrimaryService(BLE_SERVICE_UUID);
+    bleCharacteristic=await service.getCharacteristic(BLE_CHARACTERISTIC_UUID);
+
+    await bleCharacteristic.startNotifications();
+    bleCharacteristic.addEventListener('characteristicvaluechanged',onBLEData);
+
+    document.getElementById('bleConnectButton').disabled=true;
+    document.getElementById('bleDisconnectButton').disabled=false;
+    setBLEStatus('CONNECTED: '+bleDevice.name,'#159768');
+    console.log('Bluetooth BLE Connected:',bleDevice.name);
+  }catch(error){
+    console.error('Bluetooth connection error:',error);
+    setBLEStatus('GAGAL: '+error.message,'#d94b55');
+  }
+}
+function onBLEData(event){
+  try{
+    const bytes=new Uint8Array(event.target.value.buffer,event.target.value.byteOffset,event.target.value.byteLength);
+    const text=new TextDecoder().decode(bytes);
+    const data=JSON.parse(text);
+    console.log('Data Bluetooth:',data);
+    applySensorData(data,'Bluetooth BLE');
+  }catch(error){
+    console.error('Data BLE tidak valid:',error);
+  }
+}
+function onBLEDisconnected(){
+  bleCharacteristic=null;
+  bleServer=null;
+  document.getElementById('bleConnectButton').disabled=false;
+  document.getElementById('bleDisconnectButton').disabled=true;
+  setBLEStatus('DISCONNECTED','#d94b55');
+}
+function disconnectBluetooth(){
+  if(bleDevice&&bleDevice.gatt&&bleDevice.gatt.connected){
+    bleDevice.gatt.disconnect();
+  }else{
+    onBLEDisconnected();
+  }
+}
+function setBLEStatus(text,color){
+  const el=document.getElementById('bleStatus');
+  el.textContent=text;
+  el.style.color=color;
+}
 function reconnectMQTT(){connectMQTT();}
 function openSettings(){document.getElementById('settingsModal').style.display='flex';document.getElementById('passwordArea').style.display='block';document.getElementById('thresholdForm').style.display='none';document.getElementById('settingsPassword').value='';document.getElementById('passwordError').style.display='none';document.getElementById('thresholdError').style.display='none';}
 function closeSettings(){document.getElementById('settingsModal').style.display='none';}
